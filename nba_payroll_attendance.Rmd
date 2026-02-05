@@ -1,0 +1,2115 @@
+---
+title: "Econometric Analysis of Payroll Spending and NBA Home Attendance"
+author: "Yashika Arora"
+output:
+  pdf_document:
+    latex_engine: xelatex    
+    toc: true               
+    toc_depth: 3             
+    keep_tex: true          
+header-includes:
+  - \usepackage{setspace}     
+  - \setstretch{1.0}          
+  - \usepackage[margin=1in]{geometry} 
+  - \setlength{\parindent}{0pt}  
+  - \AtBeginDocument{\small}  
+editor_options:
+  markdown: 
+    wrap: 72  
+---
+
+```{r}
+# Global knitr options
+
+knitr::opts_chunk$set(
+echo    = FALSE,  
+warning = FALSE,
+message = FALSE
+)
+```
+
+\newpage
+
+***Research Question:***\
+***What is the causal effect of the NBA salary cap on home team
+attendance in the NBA?***
+
+## **Abstract**
+
+This paper examines whether NBA fan attendance responds to payroll
+spending, salary cap positioning, or on court performance. Using panel
+data from 2012 to 2025, we apply two way fixed effects and a regression
+kink design at the luxury tax threshold to assess how financial
+variables influence demand. Across all specifications, payroll measures
+such as total cap, cap space, and proximity to the luxury tax show no
+meaningful effect on attendance. Win percentage remains the dominant
+driver, and the regression kink analysis detects no change in fan
+behavior when teams cross tax thresholds, even under the newer apron
+rules. Overall, on court success, rather than financial strategy, drives
+fan attendance in the NBA.
+
+## **Key words**
+
+| Item | Codes / terms |
+|-----------------|-------------------------------------------------------|
+| Key words | Attendance; Payroll spending; Luxury tax; Salary cap; NBA performance |
+| JEL codes | L83; D12; C23; Z20; J30 |
+
+## **Introduction**
+
+NBA teams make major financial decisions each season by adjusting
+payroll, managing cap space, and choosing whether to approach the luxury
+tax, often assuming that higher spending drives fan demand. However, it
+remains unclear whether higher payroll or luxury tax positioning
+actually influences home attendance beyond their effects on team
+performance and whether these financial variables matter once
+team-specific and time-varying factors are controlled for. This paper
+examines panel data from 2012 to 2025 using two-way fixed effects and a
+regression kink design to evaluate whether payroll spending, cap space,
+and luxury tax positioning meaningfully shape attendance after
+controlling for on court performance.
+
+## **Literature Review**
+
+Research on NBA attendance highlights the role of payroll spending,
+superstar players, and market factors. **Pradhan and Leshchinskii
+(2025)** found that exceeding the salary cap helps acquire talent but
+doesn't guarantee success, suggesting spending alone is insufficient.
+Superstars significantly impact attendance, as shown by **Berri,
+Schmidt, and Brook (2004)** and **Humphreys and Johnson (2020)**, yet
+the influence of salary cap positioning on fan demand remains
+unexplored. Structural factors such as team performance and market size
+also drive attendance (**Schreyer and Ansari, 2022**), though no study
+has causally tested whether salary cap proximity affects attendance once
+performance is controlled for.
+
+## **Methodology**
+
+This analysis explores the factors influencing NBA home attendance,
+focusing on payroll composition and luxury tax positioning using
+team-level data from 2011–2025. Key variables include active payroll,
+cap space, dead cap, player salaries, team performance (win percentage),
+and home attendance. Two econometric techniques are employed: fixed
+effects regressions control for unobserved team-specific factors and
+league-wide shocks, isolating within-team variations in payroll
+decisions and their impact on attendance. Regression kink design (RKD)
+is used to test whether the payroll-attendance relationship changes
+slope at the luxury tax threshold, identifying potential non-linearities
+in how payroll spending affects fan engagement. Data preprocessing
+ensured proper variable construction, handling of missing values, and
+descriptive analysis to examine payroll patterns and attendance trends
+before conducting formal econometric modeling.
+
+## **Variable Names and Definitions**
+
+Before estimating any models, it is important to clarify the variables
+in the NBA panel dataset. The table below provides a brief definition of
+each variable used in the analysis, offering insights into team
+performance, payroll decisions, and the luxury tax system.
+
+```{r}
+library(readxl)
+library(knitr)
+
+# Load the group NBA dataset
+nba_panel <- read_excel("/Users/teddykelly/Downloads/NBA_attendance_2011-2023,2025 (4).xlsx")
+
+# Remove empty placeholder columns such as ...17 and ...18
+nba_panel <- nba_panel[, !grepl("^\\.\\.\\.", names(nba_panel))]
+
+# Named vector of variable definitions (names MUST match the column names)
+var_descriptions <- c(
+  Year                = "Season year for the observation.",
+  Team                = "NBA franchise associated with the observation.",
+  GamesPlayed         = "Number of regular-season home games played by the team.",
+  TotalHomeAttendance = "Total number of fans attending all home games for that team and season.",
+  WinLossRecord       = "Team win–loss record for the regular season.",
+  NumPlayers          = "Number of players on the team’s roster during the season.",
+  AverageAge          = "Average age of players on the roster in that season.",
+  TeamPayroll            = "The amount each team allocated to total team payroll.",
+  CapSpace            = "Difference between team payroll and the salary cap (negative if above the cap).",
+  ActivePayroll       = "Total active payroll paid to players currently on the roster.",
+  TopThreeSalaries    = "Combined salary of the three highest-paid players on the team.",
+  DeadCap             = "Salary counted against the cap for players no longer on the active roster.",
+  LuxuryTax           = "Luxury tax line set by the league for that season.",
+  LuxuryTaxStatus     = "Indicator describing whether the team is below, at, or above the luxury tax line.",
+  GapToLuxuryTax      = "Difference between team payroll and the luxury tax line.",
+  Threshold          = "Threshold value used to classify teams relative to the luxury tax system in that season."
+)
+
+# Build table of variable names and definitions
+var_table <- data.frame(
+  Variable   = names(nba_panel),
+  Definition = unname(var_descriptions[names(nba_panel)])
+)
+
+# Output the table (only the table will show because global echo = FALSE)
+kable(
+  var_table,
+  caption = "Variable names and definitions in the NBA dataset"
+)
+```
+
+## **Data Cleaning and Construction of Derived Variables**
+
+We first clean the raw NBA panel by extracting wins and losses from the
+recorded win–loss string, converting **DeadCap** to numeric, and
+computing team **WinPct** and **AvgHomeAttendance**. We then construct
+two key derived financial ratios—**ActivePct** and **TopThreePct**,
+defined as active payroll and top-three salaries relative to the salary
+cap—and drop the 2021 and 2024 seasons due to COVID-related attendance
+disruptions and missing cap data, respectively.
+
+```{r, warning=FALSE, message=FALSE, results='hide'}
+library(dplyr)
+library(stringr)
+
+# Extract wins and losses from the WinLossRecord column
+nba_panel$wins   <- as.numeric(str_extract(nba_panel$WinLossRecord, "^[0-9]+"))
+nba_panel$losses <- as.numeric(str_extract(nba_panel$WinLossRecord, "(?<=-)[0-9]+"))
+
+# Compute win percentage
+nba_panel$WinPct <- round(nba_panel$wins / (nba_panel$wins + nba_panel$losses), 3)
+
+# Convert DeadCap to numeric
+nba_panel$DeadCap <- as.numeric(nba_panel$DeadCap)
+
+# Create average attendance variable
+nba_panel <- nba_panel %>%
+  mutate(AvgHomeAttendance = TotalHomeAttendance / GamesPlayed)
+
+
+# Create active payroll percentage (Active% = ActivePayroll / TeamPayroll)
+nba_panel <- nba_panel %>%
+  mutate(
+    ActivePct = ifelse(
+      !is.na(TeamPayroll) & TeamPayroll != 0,
+      ActivePayroll / TeamPayroll,
+      NA_real_
+    ),
+    TopThreePct = ifelse(
+      !is.na(TeamPayroll) & TeamPayroll != 0,
+      TopThreeSalaries / TeamPayroll,
+      NA_real_
+    )
+  )
+
+# Remove observations from 2024 (missing cap data) and 2021 (COVID attendance distortions)
+nba_panel <- nba_panel %>% filter(Year != 2024, Year != 2021)
+```
+
+## **Summary Statistics for Selected NBA Variables**
+
+Below are the summary statistics (mean, median, range, skewness, and
+standard deviation) for key variables capturing attendance, performance,
+roster composition, and payroll structure: Total Home Attendance,
+Average Home Attendance, Win Percentage, Team Payroll, Cap Space, Active
+Payroll, Top 3 Salaries, Dead Cap, Gap to Luxury Tax, Active Payroll
+Share (Active%), Number of Players, and Average Age.
+
+```{r}
+library(dplyr)
+library(moments)
+library(tidyr)
+
+# Select relevant variables for summary statistics
+nba_summary_data <- nba_panel %>%
+  select(
+    TotalHomeAttendance,
+    AvgHomeAttendance,
+    WinPct,
+    TeamPayroll,
+    CapSpace,
+    ActivePayroll,
+    TopThreeSalaries,
+    DeadCap,
+    GapToLuxuryTax,
+    ActivePct,
+    NumPlayers,
+    AverageAge
+  )
+
+# Compute mean, median, range, skewness, and SD for each variable
+summary_stats_wide <- nba_summary_data %>%
+  summarise(
+    across(
+      everything(),
+      list(
+        Mean     = ~round(mean(., na.rm = TRUE), 2),
+        Median   = ~round(median(., na.rm = TRUE), 2),
+        Range    = ~round(max(., na.rm = TRUE) - min(., na.rm = TRUE), 2),
+        Skewness = ~round(skewness(., na.rm = TRUE), 2),
+        SD       = ~round(sd(., na.rm = TRUE), 2)
+      ),
+      .names = "{.col}_{.fn}"
+    )
+  )
+
+# Reshape to a long, readable table with one row per variable
+summary_stats_long <- summary_stats_wide %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = c("Variable", "Statistic"),
+    names_sep = "_",
+    values_to = "Value"
+  ) %>%
+  pivot_wider(
+    names_from = Statistic,
+    values_from = Value
+  ) %>%
+  arrange(Variable)
+
+# Display the table
+kable(
+  summary_stats_long,
+  caption = "Summary statistics for key NBA attendance, performance, roster, and payroll variables."
+)
+```
+
+### **Interpretation of Summary Statistics**
+
+The summary statistics highlight substantial variation in both
+attendance and payroll-related variables across NBA teams. Total home
+attendance and average home attendance show moderate dispersion and
+near-symmetric distributions, suggesting relatively stable fan demand
+across teams and seasons. Win percentage is tightly centered around
+0.50, indicating balanced competition in the league.
+
+Payroll-related variables such as **Active Payroll and Total Cap**
+exhibit larger ranges and moderate positive skewness, reflecting
+meaningful financial disparities across teams. **Dead Cap** and
+**ActivePct** display higher skewness, indicating that a small number of
+teams carry unusually large inactive salary burdens or devote a very
+high share of payroll to active players. Overall, the distributions
+support the use of fixed effects to control for persistent team-level
+differences in scale and spending behavior.
+
+## **Timeline of the NBA Salary Cap (2012–2025)**
+
+The NBA salary cap increased from about \$58 million in 2012 to nearly
+\$155 million in 2025, reflecting rapid revenue growth and major
+media-rights deals, including the landmark 2015 agreement that triggered
+the sharp jump entering the 2016 season. Under the 2023 Collective
+Bargaining Agreement, the league introduced a 10 percent cap-growth
+limit and added the first and second apron thresholds, which impose
+stricter penalties on high-spending teams. The figure below shows how
+the cap, luxury tax line, and apron levels evolved from 2012 to 2025 and
+how many teams exceeded each benchmark, illustrating both the tightening
+of payroll rules and the way teams positioned themselves relative to
+these constraints over time.
+
+```{r, fig.width=5, fig.height=2.5, message=FALSE, warning=FALSE}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Salary cap, luxury tax, and apron thresholds (amounts in millions)
+cap_timeline <- tibble::tribble(
+~Year, ~SalaryCap, ~LuxuryTax, ~FirstApron, ~SecondApron,
+2012,  58.044,  70.307,      NA,       NA,
+2013,  58.679,  71.748,      NA,       NA,
+2014,  63.065,  76.829,      NA,       NA,
+2015,  70.000,  84.740,      NA,       NA,
+2016,  94.143, 113.287,      NA,       NA,
+2017,  99.093, 119.266,      NA,       NA,
+2018, 101.869, 123.733,      NA,       NA,
+2019, 109.140, 132.627,      NA,       NA,
+2020, 109.140, 132.627,      NA,       NA,
+2021, 112.414, 136.606,      NA,       NA,
+2022, 123.655, 150.267,      NA,       NA,
+2023, 136.021, 165.294, 172.346,       NA,
+2024, 140.588, 170.814, 178.132, 188.900,
+2025, 154.647, 187.895, 195.945, 207.800
+)
+
+# Long format for plotting
+cap_long <- cap_timeline %>%
+pivot_longer(
+cols = c(SalaryCap, LuxuryTax, FirstApron, SecondApron),
+names_to = "Threshold",
+values_to = "Amount"
+)
+
+# Line plot with adjusted size
+ggplot(cap_long, aes(x = Year, y = Amount, color = Threshold)) +
+geom_line(linewidth = 1) +
+geom_point(size = 2) +
+labs(
+title = "NBA Salary Cap, Luxury Tax, and Apron Thresholds (2012–2025)",
+x = "Season",
+y = "Amount (million USD)",
+color = "Threshold"
+) +
+theme(
+plot.margin = margin(15, 15, 15, 15),  # Increase margin to avoid clipping
+legend.position = "bottom",            # Move legend to the bottom for more space
+axis.text = element_text(size = 8),    # Adjust font size for axis text
+axis.title = element_text(size = 10),  # Adjust font size for axis title
+plot.title = element_text(size = 12)   # Adjust font size for title
+)
+```
+
+### **NBA Salary Cap, Luxury Tax, and Apron Thresholds (2012–2025)**
+
+The figure above shows how the NBA’s payroll limits have risen from 2012
+to 2025, with the salary cap increasing from about \$58 million to more
+than \$154 million over this period. The most striking change occurs in
+2016, when both the cap and luxury tax jump sharply compared with
+previous years. Across the timeline, most teams consistently operate
+above the salary cap, while a smaller but persistent subset exceeds the
+luxury tax in each season. The system becomes more layered beginning in
+2023 with the introduction of the first apron and then the second apron
+in 2024. By 2025, all thresholds reach their highest levels,
+illustrating the steady expansion of the league’s financial boundaries
+and the widening gap between the base cap and the upper spending tiers.
+
+## **Regression Kink Design (RKD)**
+
+Our primary identification strategy is a regression kink design (RKD) at
+the NBA luxury tax threshold. The RKD tests whether the slope of fan
+attendance with respect to payroll changes when teams cross the tax
+line. The running variable is the distance from the luxury tax in
+millions of dollars, and identification comes from local variation among
+teams near the threshold. We present fixed effects results later as a
+robustness check.
+
+## **RKD Estimating Equation**
+
+For team $i$ in season $t$, we estimate:
+
+$$
+\text{AvgHomeAttendance}_{it}
+= \beta_0
++ \beta_1\,\text{GapToLuxuryTax\_m}_{it}
++ \beta_2\,(\text{GapToLuxuryTax\_m}_{it} \times \text{OverTax}_{it})
++ \varepsilon_{it},
+$$
+
+where
+$\text{AvgHomeAttendance}_{it} = \text{TotalHomeAttendance}_{it} / \text{GamesPlayed}_{it}$,
+
+$\text{GapToLuxuryTax\_m}_{it}$ is the distance to the luxury tax
+threshold in millions of dollars, and $\text{OverTax}_{it}$ is an
+indicator equal to 1 if the team is at or above the luxury tax line and
+0 otherwise. Here, $\beta_1$ captures the slope of attendance with
+respect to payroll below the tax line, while $\beta_2$ measures the
+change in this slope (the kink) once a team crosses the threshold.
+
+## **RKD Implementation and Years Analyzed**
+
+We estimate the RKD separately by season using teams within a ±\$20
+million bandwidth around the luxury tax threshold. The running variable
+is the distance to the tax line in millions of dollars, and
+identification comes from local variation near the cutoff. The analysis
+focuses on three policy-relevant seasons: **2022** (last pre-apron
+season), **2023** (first apron year), and **2025** (mature double-apron
+era). For each season, we construct the outcome, running variable, and
+tax indicator from the NBA panel and estimate the kink in the
+payroll–attendance relationship at the tax line.
+
+```{r rkd_setup_and_baseline, echo=FALSE, message=FALSE, warning=FALSE}
+library(dplyr)
+
+# Construct RKD variables from the raw NBA panel
+nba_panel <- nba_panel %>%
+  mutate(
+    # Outcome: average home attendance per game
+    AvgHomeAttendance = TotalHomeAttendance / GamesPlayed,
+    
+    # Running variable: distance to luxury tax in millions
+    GapToLuxuryTax_m  = GapToLuxuryTax / 1e6,
+    
+    # Indicator for being at or above the luxury tax line
+    OverTax           = if_else(GapToLuxuryTax >= 0, 1L, 0L),
+    
+    # RKD bandwidth: keep teams within +/- 20M of the tax line
+    within_band       = abs(GapToLuxuryTax_m) <= 20
+  )
+
+# RKD regression function (baseline specification)
+run_rkd_lm <- function(df, year_chosen) {
+  d <- df %>%
+    filter(
+      Year == year_chosen,
+      within_band,
+      !is.na(AvgHomeAttendance),
+      !is.na(GapToLuxuryTax_m)
+    )
+  
+  n_under <- sum(d$GapToLuxuryTax_m < 0)
+  n_over  <- sum(d$GapToLuxuryTax_m > 0)
+  
+  message("Year ", year_chosen,
+          " – N = ", nrow(d),
+          " (under: ", n_under, ", over: ", n_over, ")")
+  
+  # If no data in the bandwidth, return NA summary
+  if (nrow(d) == 0) {
+    return(list(
+      year        = year_chosen,
+      n_under     = 0,
+      n_over      = 0,
+      slope_below = NA_real_,
+      kink        = NA_real_,
+      kink_se     = NA_real_,
+      kink_pval   = NA_real_
+    ))
+  }
+  
+  fit <- lm(
+    AvgHomeAttendance ~ GapToLuxuryTax_m + GapToLuxuryTax_m:OverTax,
+    data = d
+  )
+  
+  coefs <- coef(summary(fit))
+  
+  list(
+    year        = year_chosen,
+    n_under     = n_under,
+    n_over      = n_over,
+    slope_below = coefs["GapToLuxuryTax_m",         "Estimate"],
+    kink        = coefs["GapToLuxuryTax_m:OverTax", "Estimate"],
+    kink_se     = coefs["GapToLuxuryTax_m:OverTax", "Std. Error"],
+    kink_pval   = coefs["GapToLuxuryTax_m:OverTax", "Pr(>|t|)"]
+  )
+}
+
+# Run RKD for the selected seasons
+years_to_run <- c(2022L, 2023L, 2025L)
+rkd_lm_list  <- lapply(years_to_run, function(yr) run_rkd_lm(nba_panel, yr))
+names(rkd_lm_list) <- years_to_run
+```
+
+## **RKD Results by Season**
+
+Table below reports regression kink design (RKD) estimates at the NBA
+luxury tax threshold for the 2022, 2023, and 2025 seasons. For each
+year, we report the number of teams below and above the threshold, the
+slope of attendance with respect to payroll below the tax line, and the
+estimated **kink** (slope change at the threshold) with its standard
+error and p-value.
+
+```{r rkd_lm_table, echo=FALSE, message=FALSE, warning=FALSE}
+library(dplyr)
+library(purrr)
+library(knitr)
+
+# Convert the RKD list to a tidy data frame
+rkd_lm_df <- map_dfr(rkd_lm_list, ~as.data.frame(.x), .id = NULL) %>%
+  mutate(
+    slope_below = round(slope_below, 1),
+    kink        = round(kink, 1),
+    kink_se     = round(kink_se, 1),
+    kink_pval   = round(kink_pval, 3)
+  ) %>%
+  select(
+    Season       = year,
+    N_Below      = n_under,
+    N_Above      = n_over,
+    Slope_Below  = slope_below,
+    Kink         = kink,
+    Kink_SE      = kink_se,
+    Kink_p_value = kink_pval
+  )
+
+kable(
+  rkd_lm_df,
+  caption = "RKD estimates at the luxury tax threshold by season."
+)
+```
+
+### **No Significant Impact of Luxury Tax Threshold on Payroll-Attendance Relationship: RKD Results**
+
+Across all three seasons, the estimated kink at the luxury tax threshold
+is negative and statistically insignificant. In 2022, the large standard
+error indicates substantial uncertainty around the estimated slope
+change. The 2023 results similarly show no statistically meaningful
+shift in the payroll–attendance relationship following the introduction
+of the apron. In 2025, despite being in the mature double-apron era, the
+kink remains insignificant. Taken together, these findings suggest that
+crossing the luxury tax threshold does not generate a discrete change in
+fan attendance, reinforcing the view that payroll levels alone do not
+drive demand at the margin. Because the RKD relies only on teams within
+a narrow ±\$20 million window around the threshold, the effective sample
+size is small in each season, which likely limits statistical power and
+makes it difficult to detect even moderately sized true effects.
+
+## **RKD Visualization Around the Luxury Tax Threshold**
+
+To visualize the RKD, we plot average home attendance against the
+distance to the luxury tax line for teams within the bandwidth,
+overlaying fitted lines below and above the threshold for each season.
+
+```{r rkd_plots, echo=FALSE, fig.width=5, fig.height=3.5, out.width="60%", fig.align="center"}
+library(dplyr)
+library(ggplot2)
+
+# Function to plot RKD around the luxury tax threshold for a given season
+plot_rkd_lm_year <- function(df, year_chosen) {
+
+# Use nba_panel structure and create the variables used in the plot
+d <- df %>%
+filter(
+Year == year_chosen,
+within_band,
+!is.na(AvgHomeAttendance),
+!is.na(GapToLuxuryTax_m)
+) %>%
+mutate(
+gap_m          = GapToLuxuryTax_m,
+avg_attendance = AvgHomeAttendance,
+over           = OverTax
+)
+
+if (nrow(d) == 0) return(invisible(NULL))
+
+fit <- lm(avg_attendance ~ gap_m + gap_m:over, data = d)
+
+cf       <- coef(fit)
+alpha    <- cf["(Intercept)"]
+beta_gap <- cf["gap_m"]
+beta_int <- cf["gap_m:over"]   # kink term
+
+x_left  <- seq(min(d$gap_m), 0, length.out = 50)
+x_right <- seq(0, max(d$gap_m), length.out = 50)
+
+y_left  <- alpha + beta_gap * x_left
+y_right <- alpha + (beta_gap + beta_int) * x_right
+
+fit_df <- dplyr::bind_rows(
+dplyr::tibble(gap_m = x_left,  avg_attendance = y_left,  side = "Below tax"),
+dplyr::tibble(gap_m = x_right, avg_attendance = y_right, side = "Above tax")
+)
+
+d <- d %>%
+mutate(side_point = if_else(over == 1L, "Above tax", "Below tax"))
+
+ggplot(d, aes(x = gap_m, y = avg_attendance)) +
+geom_point(aes(color = side_point), size = 2, alpha = 0.8) +
+geom_vline(xintercept = 0, linetype = "dashed") +
+geom_line(
+data = fit_df,
+aes(x = gap_m, y = avg_attendance, color = side, linetype = side),
+linewidth = 1
+) +
+scale_color_manual(
+values = c("Below tax" = "blue", "Above tax" = "darkgreen"),
+breaks = c("Below tax", "Above tax"),
+labels = c("Below tax", "Above tax"),
+name   = ""
+) +
+scale_linetype_manual(
+values = c("Below tax" = "dashed", "Above tax" = "solid"),
+guide  = "none"
+) +
+labs(
+title = paste("RKD Around Luxury Tax –", year_chosen),
+x = "Gap to Luxury Tax (millions of dollars)",
+y = "Average Home Attendance"
+) +
+theme_minimal()
+}
+
+# RKD plots for the selected seasons: 2022 (pre-apron), 2023 (first apron year), 2025 (double-apron era)
+plot_rkd_lm_year(nba_panel, 2022L)
+plot_rkd_lm_year(nba_panel, 2023L)
+plot_rkd_lm_year(nba_panel, 2025L)
+```
+
+### **Visual Evidence from the RKD**
+
+The RKD plots for 2022, 2023, and 2025 show that average home attendance
+generally increases with payroll below the luxury tax threshold, but
+there is no sharp visible change in trend once teams cross the tax line.
+In 2022 and 2023, the fitted line above the threshold appears flatter
+than the pre-threshold trend, while in 2025 the post-threshold slope is
+slightly negative. However, in all three seasons the scatter of
+observations around the cutoff is substantial, making any potential kink
+difficult to distinguish visually. These patterns are consistent with
+the regression results, which show statistically insignificant kink
+estimates and suggest that limited sample size near the threshold may be
+masking any underlying effect.
+
+## **RKD with Controls (Robustness Check)**
+
+As a robustness check, we re-estimate the regression kink design while
+controlling for roster composition and salary concentration, including
+**Average Age**, **Active Payroll Share (ActivePct)**, and **Top Three
+Salaries**. This allows us to test whether the baseline RKD results are
+sensitive to team characteristics beyond payroll positioning.
+
+```{r rkd_controls_table, echo=FALSE, message=FALSE, warning=FALSE}
+library(dplyr)
+library(purrr)
+library(knitr)
+
+# RKD regression with controls: AverageAge, ActivePct, TopThreeSalaries
+run_rkd_lm_controls <- function(df, year_chosen) {
+  # Filter to chosen year, RKD bandwidth, and non-missing variables
+  d <- df %>%
+    filter(
+      Year == year_chosen,
+      within_band,
+      !is.na(AvgHomeAttendance),
+      !is.na(GapToLuxuryTax_m),
+      !is.na(AverageAge),
+      !is.na(ActivePct),
+      !is.na(TopThreeSalaries)
+    ) %>%
+    mutate(
+      gap_m = GapToLuxuryTax_m,
+      over  = OverTax
+    )
+  
+  # If no data in band, return NA summary
+  if (nrow(d) == 0 || all(is.na(d$gap_m))) {
+    message("Year ", year_chosen, " (controls) – no data in band; skipping.")
+    return(list(
+      year        = year_chosen,
+      n_under     = 0,
+      n_over      = 0,
+      slope_below = NA_real_,
+      kink        = NA_real_,
+      kink_se     = NA_real_,
+      kink_pval   = NA_real_
+    ))
+  }
+  
+  n_under <- sum(d$gap_m < 0)
+  n_over  <- sum(d$gap_m > 0)
+  
+  message("Year ", year_chosen,
+          " (controls) – N = ", nrow(d),
+          " (under: ", n_under, ", over: ", n_over, ")")
+  
+  # RKD with controls
+  fit <- lm(
+    AvgHomeAttendance ~ gap_m + gap_m:over +
+      AverageAge + ActivePct + TopThreeSalaries,
+    data = d
+  )
+  
+  coefs <- coef(summary(fit))
+  
+  # Return only scalar summaries (no data/model objects)
+  list(
+    year        = year_chosen,
+    n_under     = n_under,
+    n_over      = n_over,
+    slope_below = coefs["gap_m",      "Estimate"],
+    kink        = coefs["gap_m:over", "Estimate"],
+    kink_se     = coefs["gap_m:over", "Std. Error"],
+    kink_pval   = coefs["gap_m:over", "Pr(>|t|)"]
+  )
+}
+
+# Run RKD with controls for selected seasons
+years_to_run <- c(2022L, 2023L, 2025L)
+rkd_lm_controls_list <- lapply(years_to_run, function(yr) run_rkd_lm_controls(nba_panel, yr))
+names(rkd_lm_controls_list) <- years_to_run
+
+# Convert RKD-with-controls list to table
+rkd_lm_controls_df <- map_dfr(rkd_lm_controls_list, ~as.data.frame(.x), .id = NULL) %>%
+  mutate(
+    slope_below = round(slope_below, 1),
+    kink        = round(kink, 1),
+    kink_se     = round(kink_se, 1),
+    kink_pval   = round(kink_pval, 3)
+  ) %>%
+  select(
+    Season       = year,
+    N_Below      = n_under,
+    N_Above      = n_over,
+    Slope_Below  = slope_below,
+    Kink         = kink,
+    Kink_SE      = kink_se,
+    Kink_p_value = kink_pval
+  )
+
+kable(
+  rkd_lm_controls_df,
+  caption = "RKD estimates with controls at the luxury tax threshold by season."
+)
+```
+
+### **RKD with Controls: Season-wise Payroll-Attendance Estimates**
+
+After controlling for **Average Age**, **Active Payroll Share**, and
+**Top Three Salaries**, the estimated kink at the luxury tax threshold
+remains negative and statistically insignificant across all three
+seasons. In 2022, the kink estimate is −97.6 with a large standard error
+(p = 0.717), indicating substantial uncertainty. The 2023 and 2025
+estimates similarly show no statistically meaningful change in the
+payroll–attendance slope once teams cross the tax line. Compared to the
+baseline RKD results, the inclusion of roster and salary structure
+controls does not alter the qualitative conclusion. Overall, these
+findings confirm that even after accounting for team composition,
+crossing the luxury tax threshold does not generate a discrete change in
+fan attendance.
+
+## **Bandwidth Sensitivity: Alternative RKD Windows**
+
+To test whether our results depend on the bandwidth choice, we
+re-estimate the RKD for the 2025 season using narrower (±\$10M) and
+wider (±\$30M) windows in addition to the baseline ±\$20M band. Across
+all three specifications, the kink remains statistically insignificant,
+indicating that the null result is not driven by an arbitrary bandwidth
+selection.
+
+```{r}
+library(dplyr)
+library(purrr)
+library(tibble)
+library(knitr)
+
+# Helper: RKD for a given year and bandwidth (in millions)
+run_rkd_with_bandwidth <- function(df, year_chosen, bw_m) {
+d <- df %>%
+filter(
+Year == year_chosen,
+!is.na(AvgHomeAttendance),
+!is.na(GapToLuxuryTax_m),
+abs(GapToLuxuryTax_m) <= bw_m
+)
+
+if (nrow(d) == 0) {
+return(tibble(
+Season       = year_chosen,
+Bandwidth_M  = bw_m,
+N            = 0,
+N_Below      = 0,
+N_Above      = 0,
+Slope_Below  = NA_real_,
+Kink         = NA_real_,
+Kink_SE      = NA_real_,
+Kink_p_value = NA_real_
+))
+}
+
+n_under <- sum(d$GapToLuxuryTax_m < 0)
+n_over  <- sum(d$GapToLuxuryTax_m > 0)
+
+fit <- lm(
+AvgHomeAttendance ~ GapToLuxuryTax_m + GapToLuxuryTax_m:OverTax,
+data = d
+)
+
+coefs <- coef(summary(fit))
+
+tibble(
+Season       = year_chosen,
+Bandwidth_M  = bw_m,
+N            = nrow(d),
+N_Below      = n_under,
+N_Above      = n_over,
+Slope_Below  = coefs["GapToLuxuryTax_m",         "Estimate"],
+Kink         = coefs["GapToLuxuryTax_m:OverTax", "Estimate"],
+Kink_SE      = coefs["GapToLuxuryTax_m:OverTax", "Std. Error"],
+Kink_p_value = coefs["GapToLuxuryTax_m:OverTax", "Pr(>|t|)"]
+)
+}
+
+# Bandwidths (in millions of dollars) to compare for 2025
+bandwidths <- c(10, 20, 30)
+
+rkd_bw_df <- map_dfr(
+bandwidths,
+~run_rkd_with_bandwidth(nba_panel, year_chosen = 2025L, bw_m = .x)
+) %>%
+mutate(
+Slope_Below  = round(Slope_Below, 1),
+Kink         = round(Kink, 1),
+Kink_SE      = round(Kink_SE, 1),
+Kink_p_value = round(Kink_p_value, 3)
+)
+
+kable(
+rkd_bw_df,
+caption = "RKD kink estimates for the 2025 season under alternative bandwidths around the luxury tax threshold."
+)
+```
+
+### **2025 Bandwidth Sensitivity: Payroll-Attendance Analysis**
+
+Table 6 shows that the estimated kink remains statistically
+insignificant at the baseline ±\$20M bandwidth and at the narrower
+±\$10M window. However, when the bandwidth is expanded to ±\$30M, the
+kink becomes statistically significant at the 5% level (p = 0.048) and
+remains negative in sign. This suggests that while local identification
+very close to the threshold yields limited power, broader windows may
+capture a meaningful negative attendance response once teams move well
+above the luxury tax. At the same time, the loss of local identification
+at wider bandwidths cautions against a purely causal interpretation of
+this result.
+
+## **Summary of RKD Findings**
+
+Overall, the RKD provides no consistent evidence of a causal attendance
+response at the luxury tax threshold. Most estimates remain
+statistically insignificant and sensitive to bandwidth choice, which
+likely reflects limited local sample size rather than the absence of any
+underlying economic effect. The results suggest that fan demand responds
+more smoothly to payroll variation rather than exhibiting sharp
+behavioral changes at the tax cutoff. This pattern is consistent across
+baseline specifications, visual evidence, and robustness checks with
+additional controls.
+
+## **Fixed Effects Regressions: Specification With `GapToLuxuryTax`**
+
+While the RKD focuses on local variation around the luxury tax
+threshold, we also estimate two-way fixed effects models to exploit
+broader variation in payroll and attendance across teams and seasons. In
+this specification, we include `GapToLuxuryTax`, which measures how far
+each team’s payroll is from the luxury tax threshold. Because
+`TeamPayroll` is perfectly collinear with the year fixed effects and
+does not vary within a season across teams, it is excluded from the
+regression.
+
+### Estimating Equation With `GapToLuxuryTax`
+
+$$
+\begin{aligned}
+TotalHomeAttendance_{it}
+= \;& \alpha
++ \beta_1 \cdot CapSpace_{it}
++ \beta_2 \cdot GapToLuxuryTax_{it}
++ \beta_3 \cdot ActivePayroll_{it} \\
+&+ \beta_4 \cdot TopThreeSalaries_{it}
++ \beta_5 \cdot DeadCap_{it}
++ \beta_6 \cdot WinPct_{it}
++ \mu_i + \tau_t + \varepsilon_{it}.
+\end{aligned}
+$$
+
+Each coefficient captures the marginal effect of a payroll component on
+attendance:\
+$\beta_1$ measures the effect of a team’s `CapSpace`;\
+$\beta_2$ captures how distance from the luxury tax (`GapToLuxuryTax`)
+relates to attendance;\
+$\beta_3$ reflects the impact of spending on `ActivePayroll`;\
+$\beta_4$ represents the influence of allocating salary to the
+`TopThreeSalaries`;\
+$\beta_5$ measures the effect of `DeadCap`;\
+and $\beta_6$ captures how team performance (`WinPct`) affects
+attendance.
+
+The terms $\mu_i$ and $\tau_t$ denote team and year fixed effects, which
+control for time-invariant team characteristics and league-wide shocks
+across seasons.
+
+```{r}
+library(fixest)
+
+fixed_reg1 <- feols(
+TotalHomeAttendance ~ CapSpace + GapToLuxuryTax + ActivePayroll +
+TopThreeSalaries + DeadCap + WinPct | Team + Year,
+data = nba_panel
+)
+
+summary(fixed_reg1)
+```
+
+### **Coefficient Interpretations**
+
+**Cap Space**
+
+-   **Sign**\
+    The coefficient is negative, which is the expected direction. Teams
+    that exceed the salary cap (negative cap space) are typically
+    investing more heavily in their roster, which can strengthen team
+    quality and attract more fans. Conversely, teams with larger
+    positive cap space often spend less, which may reduce fan
+    engagement.
+
+-   **Economic Magnitude**\
+    The coefficient is $\beta_1 = -0.001136$. Scaling this value
+    indicates that an additional **\$1 million** of unused cap space is
+    associated with approximately **1,136 fewer fans per season**. This
+    suggests that teams leaving significant room under the cap may draw
+    slightly lower attendance, although the economic impact remains
+    limited.
+
+-   **Statistical Significance**\
+    The p-value is $p = 0.80949 > 0.05$, so the coefficient is **not
+    statistically significant**. We therefore cannot conclude that
+    cap-space levels have a reliable causal effect on home attendance in
+    this specification.
+
+**GapToLuxuryTax**
+
+-   **Sign**\
+    The coefficient is negative, $\beta_2 = -0.00107896$, but this
+    should not be interpreted as evidence of a meaningful relationship.
+    With $p = 0.81875$, the estimate is statistically indistinguishable
+    from zero, and the sign is likely driven by random variation rather
+    than any systematic effect of luxury-tax positioning.
+
+-   **Economic Magnitude**\
+    Scaling the estimate shows that an additional **\$1 million** above
+    the luxury-tax threshold is associated with roughly **1,079 fewer
+    fans per season**. While the direction is clear, the effect is small
+    in practical terms.
+
+-   **Statistical Significance**\
+    The p-value is $p = 0.81875 > 0.05$, indicating that the coefficient
+    is not statistically significant. We cannot conclude that proximity
+    to or distance above the luxury-tax line has a reliable causal
+    impact on attendance.
+
+**ActivePayroll**
+
+-   **Sign**\
+    The coefficient is negative, $\beta_3 = -0.00000141$, which runs
+    counter to the intuitive expectation that higher spending on active
+    players should increase attendance. However, given the extremely
+    small magnitude, the sign likely reflects noise rather than any
+    meaningful economic pattern.
+
+-   **Economic Magnitude**\
+    Scaling the estimate shows that an additional **\$1 million** spent
+    on the active roster is associated with only **about 1–2 fewer fans
+    per season**, an effect that is economically trivial.
+
+-   **Statistical Significance**\
+    The p-value is $p = 0.9756 > 0.05$, indicating that the coefficient
+    is not statistically significant. We cannot conclude that active
+    payroll spending has any systematic impact on home attendance.
+
+**TopThreeSalaries**
+
+-   **Sign**\
+    The coefficient is positive, $\beta_4 = 0.00029396$, which aligns
+    with expectations: allocating more payroll to the top three players
+    likely reflects investment in star talent that can attract
+    additional fans.
+
+-   **Economic Magnitude**\
+    Scaling the estimate shows that an additional **\$1 million** spent
+    on the top three salaries is associated with an increase of roughly
+    **293 fans per season**. The direction is intuitive, but the size of
+    the effect remains modest.
+
+-   **Statistical Significance**\
+    The p-value is $p = 0.331 > 0.05$, indicating that the effect is
+    **not statistically significant**. We cannot conclude that spending
+    more on top players has a systematic or reliable impact on home
+    attendance.
+
+**DeadCap**
+
+-   **Sign**\
+    The coefficient is positive, $\beta_5 = 0.00000736$, which is not
+    the expected direction. DeadCap represents money paid to players no
+    longer on the roster, so higher levels should, in theory, reduce
+    resources available for active talent. The unexpected sign is
+    therefore likely noise rather than evidence of a meaningful
+    relationship.
+
+-   **Economic Magnitude**\
+    Scaled to practical units, an additional **\$1 million** in DeadCap
+    is associated with an increase of only **about 7 fans per season**,
+    an economically negligible effect.
+
+-   **Statistical Significance**\
+    The p-value of $p = 0.988 > 0.05$ indicates that the estimate is
+    **not statistically significant**. The sign and magnitude are best
+    interpreted as random variation rather than a real effect of DeadCap
+    on attendance.
+
+**Win Percentage**
+
+-   **Sign**\
+    The coefficient is positive, as expected: teams that win more
+    attract greater fan interest and higher home attendance.
+
+-   **Economic Magnitude**\
+    The estimate is $\beta_6 = 150{,}221.5$. If win percentage is
+    measured on a 0–1 scale, this implies that a **10-percentage-point
+    increase** in win percentage (e.g., from 0.50 to 0.60) raises total
+    seasonal attendance by roughly **15,000 fans**, while a
+    **1-percentage-point increase** corresponds to about **1,500
+    additional fans**. This is a large and economically meaningful
+    effect.
+
+-   **Statistical Significance**\
+    With $p = 6.10 \times 10^{-15}$, WinPct is **by far the only
+    statistically significant predictor in the model**. All payroll
+    variables (`CapSpace`, `ActivePayroll`, `TopThreeSalaries`,
+    `DeadCap`, and `GapToLuxuryTax`) have small, statistically
+    insignificant effects. In contrast, WinPct has a **strong, precise,
+    and dominant impact**, showing that **on-court performance, not
+    salary-cap structure, drives NBA home attendance**.
+
+The **Adjusted R-squared** of 0.81864 indicates that about **81.9%** of
+the variation in total home attendance is explained by the model. The
+**Within R-squared** of 0.27349 suggests that time-varying predictors
+explain roughly **27%** of within-team variation, with the remainder
+captured by fixed effects. The **RMSE** of 36,570.1 reflects the typical
+prediction error in levels, which is reasonable given the scale of
+team-season attendance totals. Overall, payroll variables show no
+meaningful or statistically significant impact on attendance, while win
+percentage stands out as the only strong and reliable predictor.
+
+### **Fixed Effects Summary**
+
+The fixed effects results show that payroll composition and salary-cap
+positioning do not have a statistically meaningful impact on NBA home
+attendance. Across all specifications, variables such as CapSpace,
+ActivePayroll, TopThreeSalaries, DeadCap, and GapToLuxuryTax are
+consistently insignificant. In contrast, Win Percentage emerges as the
+only strong, precise, and economically meaningful predictor of
+attendance, confirming that on-court performance, rather than financial
+spending structure, is the primary driver of fan demand.
+
+## **Combined Evidence from RKD and Fixed Effects**
+
+Taken together, the regression kink design and the two-way fixed effects
+models lead to the same core conclusion. Crossing the NBA luxury tax
+threshold does not generate a statistically robust or economically
+meaningful change in fan attendance. The RKD shows no consistent causal
+response at the threshold, likely due in part to limited local sample
+size, while the fixed effects models confirm that broader payroll
+variation across teams and seasons is also not a significant driver of
+attendance. Instead, team performance, as measured by win percentage, is
+the dominant and reliable determinant of fan demand.
+
+## **Limitations and Future Work**
+
+This section highlights the limitations of the study and suggests areas
+for future research, particularly the complex relationship between
+payroll spending, team performance, and fan engagement.
+
+### **Conclusion**
+
+The analysis reveals that payroll spending has minimal impact on NBA
+home attendance, indicating that simply increasing a team's financial
+outlay for player salaries does not lead to higher fan engagement. While
+it might be assumed that a larger payroll would attract more fans, the
+results suggest that other factors, particularly team performance, are
+more influential. Teams that allocate significant resources to player
+salaries, without translating these investments into winning
+performances, do not see substantial gains in attendance.
+
+Instead, **team performance** emerges as the primary driver of fan
+interest, with higher win percentages leading to increased attendance.
+This highlights that fans are more motivated by the success of the team
+on the court than by the financial investments made off it. To maximize
+attendance, teams must focus on using their payroll effectively to
+enhance team performance, as fans are more likely to support teams that
+win games, rather than those that simply spend more on player salaries.
+
+### **Future Work and Limitations**
+
+This study has several internal limitations that may affect the
+robustness and generalizability of the findings. One significant
+limitation is the use of fixed effects models, which, while helpful in
+controlling for team-specific unobserved factors, may overlook important
+evolving regional differences that vary by location or market. These
+regional variations, such as local fan preferences or economic
+conditions, could have a substantial influence on attendance but may not
+be fully captured by the models used in this analysis.
+
+Additionally, the Regression Kink Design (RKD) method, although a
+powerful tool for identifying causal effects at the luxury tax
+threshold, is constrained by sample size limitations. With a limited
+number of observations near the threshold, the statistical power of the
+analysis may be reduced, leading to less precise estimates and
+potentially biased results. These methodological constraints highlight
+the need for further studies with larger, more diverse datasets and more
+refined modeling techniques to better capture the factors influencing
+fan attendance.
+
+Future research should examine the causal relationship between payroll
+spending and team performance, focusing on how financial investments
+influence success on the court. Additionally, investigating external
+factors, such as market size and media coverage, could provide insights
+into their effect on fan attendance. Lastly, exploring the long-term
+impact of salary cap changes on fan loyalty and attendance trends would
+be valuable for league management and team strategies.
+
+\newpage
+
+## **Appendix**
+
+## **Variable Names and Definitions**
+
+Below is the R code used to display the variable names and definitions
+in the NBA dataset.
+
+```{r var_def_app, echo=TRUE, eval=FALSE}
+library(readxl)
+library(knitr)
+
+# Load the group NBA dataset
+nba_panel <- read_excel("/Users/teddykelly/Downloads/NBA_attendance_2011-2023,2025 (4).xlsx")
+
+# Remove empty placeholder columns such as ...17 and ...18
+nba_panel <- nba_panel[, !grepl("^\\.\\.\\.", names(nba_panel))]
+
+var_descriptions <- c(
+  Year                = "Season year for the observation.",
+  Team                = "NBA franchise associated with the observation.",
+  GamesPlayed         = "Number of regular-season home games played by the team.",
+  TotalHomeAttendance = "Total number of fans attending all home games for that team and season.",
+  WinLossRecord       = "Team win–loss record for the regular season.",
+  NumPlayers          = "Number of players on the team’s roster during the season.",
+  AverageAge          = "Average age of players on the roster in that season.",
+  TeamPayroll            = "The amount each team allocated to total team payroll",
+  CapSpace            = "Difference between team payroll and the salary cap (negative if above the cap).",
+  ActivePayroll       = "Total active payroll paid to players currently on the roster.",
+  TopThreeSalaries    = "Combined salary of the three highest-paid players on the team.",
+  DeadCap             = "Salary counted against the cap for players no longer on the active roster.",
+  LuxuryTax           = "Luxury tax line set by the league for that season.",
+  LuxuryTaxStatus     = "Indicator describing whether the team is below, at, or above the luxury tax line.",
+  GapToLuxuryTax      = "Difference between team payroll and the luxury tax line.",
+  Threshold          = "Threshold value used to classify teams relative to the luxury tax system in that season."
+)
+
+var_table <- data.frame(
+  Variable   = names(nba_panel),
+  Definition = unname(var_descriptions[names(nba_panel)])
+)
+
+kable(
+  var_table,
+  caption = "Variable names and definitions in the NBA dataset"
+)
+```
+
+## **Data Cleaning and Construction of Derived Variables**
+
+This appendix documents the full data-cleaning process and construction
+of derived variables used in the econometric analysis. We extract wins
+and losses from team win–loss records, construct **WinPct** and
+**AvgHomeAttendance**, convert **DeadCap** to numeric, generate
+payroll-share measures (**ActivePct** and **TopThreePct**), and exclude
+the 2021 and 2024 seasons due to COVID-related attendance disruptions
+and missing salary-cap data, respectively.
+
+```{r appendix_code, echo=TRUE, eval=TRUE}
+library(dplyr)
+library(stringr)
+
+# Extract wins and losses from the WinLossRecord column
+nba_panel$wins   <- as.numeric(str_extract(nba_panel$WinLossRecord, "^[0-9]+"))
+nba_panel$losses <- as.numeric(str_extract(nba_panel$WinLossRecord, "(?<=-)[0-9]+"))
+
+# Compute win percentage
+nba_panel$WinPct <- round(nba_panel$wins / (nba_panel$wins + nba_panel$losses), 3)
+
+# Convert DeadCap to numeric
+nba_panel$DeadCap <- as.numeric(nba_panel$DeadCap)
+
+# Create average attendance variable
+nba_panel <- nba_panel %>%
+mutate(AvgHomeAttendance = TotalHomeAttendance / GamesPlayed)
+
+
+# Feature-engineered payroll shares
+nba_panel <- nba_panel %>%
+mutate(
+ActivePct = ifelse(
+!is.na(TeamPayroll) & TeamPayroll != 0,
+ActivePayroll / TeamPayroll,
+NA_real_
+),
+TopThreePct = ifelse(
+!is.na(TeamPayroll) & TeamPayroll != 0,
+TopThreeSalaries / TeamPayroll,
+NA_real_
+)
+)
+
+# Remove seasons with missing or distorted attendance and cap data
+nba_panel <- nba_panel %>% filter(Year != 2024, Year != 2021)
+
+```
+
+## **Summary Statistics for Key NBA Variables**
+
+This section reports summary statistics (mean, median, range, skewness,
+and standard deviation) for key variables capturing attendance,
+performance, roster composition, and payroll structure.
+
+```{r}
+library(dplyr)
+library(moments)
+library(tidyr)
+library(knitr)
+
+# Select relevant variables for summary statistics
+nba_summary_data <- nba_panel %>%
+select(
+TotalHomeAttendance,
+AvgHomeAttendance,
+WinPct,
+TeamPayroll,
+CapSpace,
+ActivePayroll,
+TopThreeSalaries,
+DeadCap,
+GapToLuxuryTax,
+ActivePct,
+NumPlayers,
+AverageAge
+)
+
+# Compute mean, median, range, skewness, and SD for each variable
+summary_stats_wide <- nba_summary_data %>%
+summarise(
+across(
+everything(),
+list(
+Mean     = ~round(mean(., na.rm = TRUE), 2),
+Median   = ~round(median(., na.rm = TRUE), 2),
+Range    = ~round(max(., na.rm = TRUE) - min(., na.rm = TRUE), 2),
+Skewness = ~round(skewness(., na.rm = TRUE), 2),
+SD       = ~round(sd(., na.rm = TRUE), 2)
+),
+.names = "{.col}_{.fn}"
+)
+)
+
+# Reshape to a long, readable table with one row per variable
+summary_stats_long <- summary_stats_wide %>%
+pivot_longer(
+cols = everything(),
+names_to = c("Variable", "Statistic"),
+names_sep = "_",
+values_to = "Value"
+) %>%
+pivot_wider(
+names_from = Statistic,
+values_from = Value
+) %>%
+arrange(Variable)
+
+# Display the table
+kable(
+summary_stats_long,
+caption = "Summary statistics for key NBA attendance, performance, roster, and payroll variables."
+)
+```
+
+## **Timeline of the NBA Salary Cap (2012–2025)**
+
+This figure summarizes how the NBA salary cap, luxury tax line, and
+apron thresholds evolved from 2012 to 2025, highlighting the sharp
+post-2016 jump linked to new media deals and the introduction of first
+and second aprons under the 2023 CBA.
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Salary cap, luxury tax, and apron thresholds (amounts in millions)
+cap_timeline <- tibble::tribble(
+~Year, ~SalaryCap, ~LuxuryTax, ~FirstApron, ~SecondApron,
+2012,  58.044,  70.307,      NA,       NA,
+2013,  58.679,  71.748,      NA,       NA,
+2014,  63.065,  76.829,      NA,       NA,
+2015,  70.000,  84.740,      NA,       NA,
+2016,  94.143, 113.287,      NA,       NA,
+2017,  99.093, 119.266,      NA,       NA,
+2018, 101.869, 123.733,      NA,       NA,
+2019, 109.140, 132.627,      NA,       NA,
+2020, 109.140, 132.627,      NA,       NA,
+2021, 112.414, 136.606,      NA,       NA,
+2022, 123.655, 150.267,      NA,       NA,
+2023, 136.021, 165.294, 172.346,       NA,
+2024, 140.588, 170.814, 178.132, 188.900,
+2025, 154.647, 187.895, 195.945, 207.800
+)
+
+# Long format for plotting
+cap_long <- cap_timeline %>%
+pivot_longer(
+cols = c(SalaryCap, LuxuryTax, FirstApron, SecondApron),
+names_to = "Threshold",
+values_to = "Amount"
+)
+
+# Line plot
+ggplot(cap_long, aes(x = Year, y = Amount, color = Threshold)) +
+geom_line(linewidth = 1) +
+geom_point(size = 2) +
+labs(
+title = "NBA Salary Cap, Luxury Tax, and Apron Thresholds (2012–2025)",
+x = "Season",
+y = "Amount (million USD)",
+color = "Threshold"
+) +
+theme(
+plot.margin   = margin(15, 15, 15, 15),
+legend.position = "bottom",
+axis.text     = element_text(size = 8),
+axis.title    = element_text(size = 10),
+plot.title    = element_text(size = 12)
+)
+```
+
+## **Scatter Plot of Total Home Attendance vs. Total Team payroll by Luxury Tax Status**
+
+Below is the scatter plot showing the relationship between **Total Home
+Attendance** and **Total Team Payroll**, with two categories based on
+**Luxury Tax Status** (Above Tax vs. Below Tax). The plot also includes
+regression lines for each group, and the axis has been adjusted for
+better readability.
+
+```{r scatter_plot_attendance_cap, message=FALSE, warning=FALSE, echo=TRUE}
+# Load necessary libraries
+library(ggplot2)
+library(dplyr)
+
+# Create a new variable for Luxury Tax Categories (Above Tax or Below Tax)
+nba_panel <- nba_panel %>%
+  mutate(LuxuryTaxCategory = case_when(
+    GapToLuxuryTax < 0 ~ "Above Tax",   # Teams above the tax threshold
+    GapToLuxuryTax >= 0 ~ "Below Tax"   # Teams below the tax threshold
+  ))
+
+# Scatter plot of Total Home Attendance vs. Total Team Payroll, colored by Luxury Tax Status
+ggplot(nba_panel, aes(x = TeamPayroll / 1e6, y = TotalHomeAttendance, color = LuxuryTaxCategory)) +  # Convert TeamPayroll to millions
+  geom_point(size = 3, alpha = 0.6) +  # Larger points with transparency
+  geom_smooth(method = "lm", se = TRUE) +  # Add regression lines with confidence bands
+  scale_color_manual(
+    values = c("Above Tax" = "red", "Below Tax" = "blue")  # Explicitly assign colors to categories
+  ) +
+  labs(
+    title = "Total Attendance vs. Team Payroll by Luxury Tax Status",
+    x = "Total Team Payroll (Million USD)",
+    y = "Total Home Attendance",
+    color = "Luxury Tax Status"
+  ) +
+  theme_minimal() +  # Cleaner background
+  theme(
+    axis.text = element_text(size = 10),    # Adjust font size for axis text
+    axis.title = element_text(size = 12),   # Adjust font size for axis titles
+    plot.title = element_text(size = 14)    # Adjust font size for title
+  )
+```
+
+### **Interpretation of Scatter Plot: Total Home Attendance vs. Total Team Payroll by Luxury Tax Status**
+
+The scatter plot illustrates the relationship between **Total Home
+Attendance** and the **league-wide payroll spending levels** across
+team-seasons from 2012 to 2025, stratified by **luxury tax status**.
+Each vertical band on the x-axis represents a single season, where all
+30 teams face the same salary cap level. Teams whose payroll exceeds the
+luxury tax threshold are shown in **red**, while teams whose payroll is
+below the threshold are shown in **blue**.
+
+The red trend line shows that, over time, teams above the luxury tax
+threshold had slightly higher attendance as the league-wide salary cap
+increased. On the other hand, the blue trend line shows that teams below
+the luxury tax threshold had slightly lower attendance as the cap
+increased. However, the wide confidence intervals and substantial
+scatter around both trend lines suggest that these relationships are
+weak and likely spurious, driven more by temporal changes in the league
+than by causal effects of salary cap levels on attendance. The vertical
+dispersion within each salary cap era, where teams with the same
+league-wide cap achieve vastly different attendance outcomes,
+demonstrates that luxury tax status alone does not determine fan
+engagement. Other factors such as team performance, market size, and
+star power likely exert stronger influence on attendance than payroll
+positioning relative to the luxury tax.
+
+## **Distribution of Payroll Relative to Salary Cap**
+
+This plot visualizes the distribution of the difference between team
+payroll and the salary cap (`CapSpace`). The density curve provides a
+smoothed estimate of this distribution, with a red dashed vertical line
+at `CapSpace = 0` indicating the point where a team's payroll matches
+the salary cap. Teams with negative values are above the cap, while
+those with positive values are below it.
+
+```{r payroll_distribution_appendix, message=FALSE, warning=FALSE, echo=TRUE}
+# Load necessary library
+library(ggplot2)
+
+# Create density plot
+ggplot(nba_panel, aes(x = CapSpace)) +
+  geom_density(fill = "blue", alpha = 0.3) +  # Density plot only
+  geom_vline(xintercept = 0, linetype = "dashed", color = "red", size = 1) +
+  labs(title = "Distribution of Payroll Relative to Salary Cap",
+       x = "Payroll vs. Salary Cap Difference",
+       y = "Density") +
+  scale_x_continuous(labels = scales::comma) +  # Fix scientific notation on x-axis
+  theme_minimal()
+```
+
+### **Interpretation of the Distribution of Payroll Relative to Salary Cap**
+
+This plot illustrates the difference between team payrolls and the
+salary cap (`CapSpace`). The density curve provides a smooth
+representation of the distribution, with a red dashed vertical line at
+`CapSpace = 0` marking the threshold where a team's payroll exactly
+matches the salary cap. Teams with negative values are above the cap,
+while those with positive values are below it.
+
+The distribution clearly shows that a majority of teams are operating
+above the salary cap, as indicated by the peak of the density curve at
+negative values. This is in line with the NBA's "soft cap" system, which
+allows teams to exceed the salary cap under certain circumstances, such
+as when using exceptions to re-sign their own players or acquire
+veterans. These exceptions contribute to the higher concentration of
+teams over the cap, reflecting the league's flexibility in managing team
+rosters.
+
+## **RKD Implementation and Years Analyzed**
+
+This appendix presents the R code used to implement the regression kink
+design (RKD) at the NBA luxury tax threshold. We define **average home
+attendance per game** as the outcome and **GapToLuxuryTax_m** (distance
+from the luxury tax line in millions) as the running variable, with
+**OverTax** indicating teams at or above the threshold. The sample is
+restricted to teams within a ±\$20 million bandwidth.
+
+The function `run_rkd_lm()` estimates season-specific RKD regressions
+and returns the slope below the tax line and the corresponding **kink
+parameter**. We apply this procedure to the 2022, 2023, and 2025 seasons
+and store the results in `rkd_lm_list`.
+
+```{r rkd_lm_appendix, echo=TRUE, message=TRUE, warning=TRUE}
+# Construct RKD variables from the raw NBA panel 
+
+library(dplyr)
+
+nba_panel <- nba_panel %>%
+  mutate(
+    # Outcome: average home attendance per game
+    AvgHomeAttendance = TotalHomeAttendance / GamesPlayed,
+    
+    # Running variable: distance to luxury tax in millions of dollars
+    GapToLuxuryTax_m  = GapToLuxuryTax / 1e6,
+    
+    # Indicator for being at / above the luxury tax line
+    OverTax           = if_else(GapToLuxuryTax >= 0, 1L, 0L),
+    
+    # RKD bandwidth: keep teams within +/- 20M of the tax line
+    within_band       = abs(GapToLuxuryTax_m) <= 20
+  )
+
+# RKD regression function (season-by-season) 
+run_rkd_lm <- function(df, year_chosen) {
+  
+  # Filter to chosen year, within bandwidth, and non-missing variables
+  d <- df %>%
+    filter(
+      Year == year_chosen,
+      within_band,
+      !is.na(AvgHomeAttendance),
+      !is.na(GapToLuxuryTax_m)
+    )
+  
+  n_under <- sum(d$GapToLuxuryTax_m < 0)
+  n_over  <- sum(d$GapToLuxuryTax_m > 0)
+  
+  message("Year ", year_chosen,
+          " – N = ", nrow(d),
+          " (under: ", n_under, ", over: ", n_over, ")")
+  
+  # Guard: if no observations in the bandwidth, return NA summary
+  if (nrow(d) == 0) {
+    warning("No observations within bandwidth for year ", year_chosen)
+    return(list(
+      year        = year_chosen,
+      n_under     = 0,
+      n_over      = 0,
+      slope_below = NA_real_,
+      kink        = NA_real_,
+      kink_se     = NA_real_,
+      kink_pval   = NA_real_
+    ))
+  }
+  
+  # RKD regression: kink at GapToLuxuryTax_m = 0
+  fit <- lm(
+    AvgHomeAttendance ~ GapToLuxuryTax_m + GapToLuxuryTax_m:OverTax,
+    data = d
+  )
+  
+  coefs <- coef(summary(fit))
+  
+  # Extract key coefficients: baseline slope and kink (slope change)
+  list(
+    year        = year_chosen,
+    n_under     = n_under,
+    n_over      = n_over,
+    slope_below = coefs["GapToLuxuryTax_m",         "Estimate"],
+    kink        = coefs["GapToLuxuryTax_m:OverTax", "Estimate"],
+    kink_se     = coefs["GapToLuxuryTax_m:OverTax", "Std. Error"],
+    kink_pval   = coefs["GapToLuxuryTax_m:OverTax", "Pr(>|t|)"]
+  )
+}
+
+# Run RKD for selected seasons 
+years_to_run <- c(2022L, 2023L, 2025L)
+
+rkd_lm_list <- lapply(years_to_run, function(yr) run_rkd_lm(nba_panel, yr))
+names(rkd_lm_list) <- years_to_run
+
+rkd_lm_list
+```
+
+## **RKD Results by Season**
+
+Table below reports regression kink design (RKD) estimates at the NBA
+luxury tax threshold for the 2022, 2023, and 2025 seasons. For each
+year, we present the number of observations below and above the
+threshold, the slope of attendance with respect to payroll below the tax
+line, and the estimated **kink** (slope change at the threshold) with
+its standard error and p-value. The code below shows how we construct
+the summary table from the season-specific RKD estimates.
+
+```{r rkd_lm_table_appendix, echo=TRUE, message=FALSE, warning=FALSE}
+library(dplyr)
+library(purrr)
+library(knitr)
+
+# Convert RKD list to data frame
+rkd_lm_df <- map_dfr(rkd_lm_list, ~as.data.frame(.x), .id = NULL) %>%
+  mutate(
+    slope_below = round(slope_below, 1),
+    kink        = round(kink, 1),
+    kink_se     = round(kink_se, 1),
+    kink_pval   = round(kink_pval, 3)
+  ) %>%
+  select(
+    Season       = year,
+    N_Below      = n_under,
+    N_Above      = n_over,
+    Slope_Below  = slope_below,
+    Kink         = kink,
+    Kink_SE      = kink_se,
+    Kink_p_value = kink_pval
+  )
+
+kable(
+  rkd_lm_df,
+  caption = "RKD estimates at the luxury tax threshold by season."
+)
+```
+
+## **RKD Plots Around the Luxury Tax Threshold**
+
+This appendix chunk documents the code used to generate the RKD
+scatterplots with fitted lines below and above the luxury tax threshold
+for the 2022, 2023, and 2025 seasons. The actual figures are presented
+in the main text; here we retain the plotting code for transparency and
+reproducibility.
+
+```{r rkd_plots_app, echo=TRUE, eval=FALSE, fig.width=15, fig.height=5, out.width="80%", fig.align="center"}
+# Set up 1 row and 3 columns for the plots
+par(mfrow = c(1, 3))
+
+# Function to plot RKD around the luxury tax threshold for a given season
+plot_rkd_lm_year <- function(res) {
+  d   <- res$data
+  yr  <- res$year
+  fit <- res$model
+
+  cf       <- coef(fit)
+  alpha    <- cf["(Intercept)"]
+  beta_gap <- cf["gap_m"]
+  beta_int <- cf["gap_m:over"]   # kink term
+
+  x_left  <- seq(min(d$gap_m), 0, length.out = 50)
+  x_right <- seq(0, max(d$gap_m), length.out = 50)
+
+  y_left  <- alpha + beta_gap * x_left
+  y_right <- alpha + (beta_gap + beta_int) * x_right
+
+  fit_df <- dplyr::bind_rows(
+    dplyr::tibble(gap_m = x_left,  avg_attendance = y_left,  side = "Below tax"),
+    dplyr::tibble(gap_m = x_right, avg_attendance = y_right, side = "Above tax")
+  )
+
+  ggplot(d, aes(x = gap_m, y = avg_attendance)) +
+    geom_point(aes(color = factor(over)), size = 2, alpha = 0.8) +
+    geom_vline(xintercept = 0, linetype = "dashed") +
+    geom_line(
+      data = fit_df,
+      aes(x = gap_m, y = avg_attendance, color = side),
+      linewidth = 1
+    ) +
+    scale_color_manual(
+      values = c("Below tax" = "blue", "Above tax" = "darkgreen",
+                 "0" = "blue", "1" = "darkgreen"),
+      breaks = c("Below tax", "Above tax"),
+      labels = c("Below tax", "Above tax"),
+      name   = ""
+    ) +
+    labs(
+      title = paste("RKD Around Luxury Tax \u2013", yr),
+      x = "Payroll \u2013 Luxury Tax (millions of dollars)",
+      y = "Average Home Attendance"
+    )
+}
+
+# RKD plots for the selected seasons: 2022 (pre-apron), 2023 (first apron year), 2025 (double-apron era)
+plot_rkd_lm_year(rkd_lm_list[["2022"]])
+plot_rkd_lm_year(rkd_lm_list[["2023"]])
+plot_rkd_lm_year(rkd_lm_list[["2025"]])
+```
+
+## **RKD with Controls – Estimation Code**
+
+This code estimates the regression kink design with additional controls
+for **Average Age**, **ActivePct**, and **Top Three Salaries** for the
+2022, 2023, and 2025 seasons. The results are summarized into
+`rkd_lm_controls_df`, which is used to generate the robustness table
+reported in the main text.
+
+```{r}
+library(dplyr)
+library(purrr)
+
+# RKD regression with controls: AverageAge, ActivePct, TopThreeSalaries
+run_rkd_lm_controls <- function(df, year_chosen) {
+
+# Filter to chosen year, RKD bandwidth, and non-missing variables
+d <- df %>%
+filter(
+Year == year_chosen,
+within_band,
+!is.na(AvgHomeAttendance),
+!is.na(GapToLuxuryTax_m),
+!is.na(AverageAge),
+!is.na(ActivePct),
+!is.na(TopThreeSalaries)
+) %>%
+mutate(
+gap_m = GapToLuxuryTax_m,
+over  = OverTax
+)
+
+# If no data in band, return NA summary
+if (nrow(d) == 0 || all(is.na(d$gap_m))) {
+return(list(
+year        = year_chosen,
+n_under     = 0,
+n_over      = 0,
+slope_below = NA_real_,
+kink        = NA_real_,
+kink_se     = NA_real_,
+kink_pval   = NA_real_
+))
+}
+
+n_under <- sum(d$gap_m < 0)
+n_over  <- sum(d$gap_m > 0)
+
+# RKD with controls
+fit <- lm(
+AvgHomeAttendance ~ gap_m + gap_m:over +
+AverageAge + ActivePct + TopThreeSalaries,
+data = d
+)
+
+coefs <- coef(summary(fit))
+
+# Return only scalar summaries
+list(
+year        = year_chosen,
+n_under     = n_under,
+n_over      = n_over,
+slope_below = coefs["gap_m",      "Estimate"],
+kink        = coefs["gap_m:over", "Estimate"],
+kink_se     = coefs["gap_m:over", "Std. Error"],
+kink_pval   = coefs["gap_m:over", "Pr(>|t|)"]
+)
+}
+
+# Run RKD with controls for selected seasons
+years_to_run <- c(2022L, 2023L, 2025L)
+rkd_lm_controls_list <- lapply(
+years_to_run,
+function(yr) run_rkd_lm_controls(nba_panel, yr)
+)
+
+# Convert RKD-with-controls list to table
+rkd_lm_controls_df <- map_dfr(rkd_lm_controls_list, ~as.data.frame(.x)) %>%
+mutate(
+slope_below = round(slope_below, 1),
+kink        = round(kink, 1),
+kink_se     = round(kink_se, 1),
+kink_pval   = round(kink_pval, 3)
+) %>%
+select(
+Season       = year,
+N_Below      = n_under,
+N_Above      = n_over,
+Slope_Below  = slope_below,
+Kink         = kink,
+Kink_SE      = kink_se,
+Kink_p_value = kink_pval
+)
+
+rkd_lm_controls_df
+```
+
+## **Bandwidth Sensitivity: Alternative RKD Windows**
+
+To test whether our results depend on the bandwidth choice, we
+re-estimate the RKD for the 2025 season using narrower (±\$10M) and
+wider (±\$30M) windows in addition to the baseline ±\$20M band. Across
+all three specifications, the kink remains statistically insignificant,
+indicating that the null result is not driven by an arbitrary bandwidth
+selection.
+
+```{r}
+library(dplyr)
+library(purrr)
+library(tibble)
+library(knitr)
+
+# Helper: RKD for a given year and bandwidth (in millions)
+run_rkd_with_bandwidth <- function(df, year_chosen, bw_m) {
+d <- df %>%
+filter(
+Year == year_chosen,
+!is.na(AvgHomeAttendance),
+!is.na(GapToLuxuryTax_m),
+abs(GapToLuxuryTax_m) <= bw_m
+)
+
+if (nrow(d) == 0) {
+return(tibble(
+Season       = year_chosen,
+Bandwidth_M  = bw_m,
+N            = 0,
+N_Below      = 0,
+N_Above      = 0,
+Slope_Below  = NA_real_,
+Kink         = NA_real_,
+Kink_SE      = NA_real_,
+Kink_p_value = NA_real_
+))
+}
+
+n_under <- sum(d$GapToLuxuryTax_m < 0)
+n_over  <- sum(d$GapToLuxuryTax_m > 0)
+
+fit <- lm(
+AvgHomeAttendance ~ GapToLuxuryTax_m + GapToLuxuryTax_m:OverTax,
+data = d
+)
+
+coefs <- coef(summary(fit))
+
+tibble(
+Season       = year_chosen,
+Bandwidth_M  = bw_m,
+N            = nrow(d),
+N_Below      = n_under,
+N_Above      = n_over,
+Slope_Below  = coefs["GapToLuxuryTax_m",         "Estimate"],
+Kink         = coefs["GapToLuxuryTax_m:OverTax", "Estimate"],
+Kink_SE      = coefs["GapToLuxuryTax_m:OverTax", "Std. Error"],
+Kink_p_value = coefs["GapToLuxuryTax_m:OverTax", "Pr(>|t|)"]
+)
+}
+
+# Bandwidths (in millions of dollars) to compare for 2025
+bandwidths <- c(10, 20, 30)
+
+rkd_bw_df <- map_dfr(
+bandwidths,
+~run_rkd_with_bandwidth(nba_panel, year_chosen = 2025L, bw_m = .x)
+) %>%
+mutate(
+Slope_Below  = round(Slope_Below, 1),
+Kink         = round(Kink, 1),
+Kink_SE      = round(Kink_SE, 1),
+Kink_p_value = round(Kink_p_value, 3)
+)
+
+kable(
+rkd_bw_df,
+caption = "RKD kink estimates for the 2025 season under alternative bandwidths around the luxury tax threshold."
+)
+```
+
+## **Fixed Effects Regression with `GapToLuxuryTax`**
+
+The main report presents the estimating equation and full interpretation
+of the fixed effects model with `GapToLuxuryTax`. This appendix chunk
+only records the R code used to estimate `fixed_reg1` so that the
+analysis can be replicated.
+
+```{r}
+library(fixest)
+
+fixed_reg1 <- feols(
+TotalHomeAttendance ~ CapSpace + GapToLuxuryTax + ActivePayroll +
+TopThreeSalaries + DeadCap + WinPct | Team + Year,
+data = nba_panel
+)
+
+summary(fixed_reg1)
+```
+
+## **Fixed Effects: Top-Three Salary Percentage Robustness**
+
+This appendix presents an additional robustness specification that
+replaces `TopThreeSalaries` with the share of payroll allocated to the
+top three players (`TopThreePct`) and includes an indicator for luxury
+tax status (`LuxuryTaxStatus`). This model is not reported in the main
+results section and is included to test whether **salary concentration
+at the top of the roster**, rather than total star salaries in levels,
+alters the baseline fixed effects conclusions.
+
+The estimating equation for this robustness specification is given by:
+
+$$
+\begin{aligned}
+TotalHomeAttendance_{it}
+= \;& \alpha_i
++ \beta_1 \cdot CapSpace_{it}
++ \beta_2 \cdot LuxuryTaxStatus_{it}
++ \beta_3 \cdot ActivePayroll_{it} \\
+&+ \beta_4 \cdot TopThreePct_{it}
++ \beta_5 \cdot DeadCap_{it}
++ \beta_6 \cdot WinPct_{it}
++ \lambda_t + \varepsilon_{it}.
+\end{aligned}
+$$
+
+```{r fe_topthreepct_appendix, echo=TRUE, message=FALSE, warning=FALSE}
+library(fixest)
+
+fixed_reg_top3pct <- feols(
+  TotalHomeAttendance ~ CapSpace + LuxuryTaxStatus + ActivePayroll +
+    TopThreePct + DeadCap + WinPct | Team + Year,
+  data = nba_panel
+)
+
+summary(fixed_reg_top3pct)
+```
+
+### **Top-Three Salary Percentage: Fixed Effects Robustness**
+
+This robustness specification replaces the level of **TopThreeSalaries**
+with the **share of total payroll allocated to the top three players
+(TopThreePct)** and includes **Luxury Tax Status** indicators. The
+purpose is to test whether **salary concentration at the top of the
+roster**, rather than total spending on star players, alters the
+baseline fixed effects conclusions.
+
+The results strongly reinforce the main findings. **Win Percentage
+remains the only statistically significant predictor of home
+attendance** $(p < 0.001)$, with a large and economically meaningful
+effect. In contrast, **Cap Space, Active Payroll, Dead Cap, Luxury Tax
+Status, and TopThreePct are all statistically insignificant**,
+indicating that neither overall payroll levels nor salary concentration
+among top players has a reliable effect on attendance once team and year
+fixed effects are controlled for. Overall, this robustness check
+confirms that **fan demand is driven by winning, not by how payroll is
+distributed across players**.
+
+## **Fixed Effects: Active Payroll Share (ActivePct)**
+
+This specification replaces payroll in levels with the **share of total
+team payroll devoted to active players**, defined as\
+**ActivePct = ActivePayroll / TeamPayroll**. This allows us to test
+whether the *composition of payroll*, rather than its absolute level,
+affects NBA home attendance.
+
+The estimating equation for this specification is given by:
+
+$$
+\begin{aligned}
+TotalHomeAttendance_{it} 
+= \;& \alpha_i 
++  \beta_1 \cdot CapSpace_{it}
++ \beta_2 \cdot LuxuryTaxStatus_{it}
++ \beta_3 \cdot ActivePct_{it} \\
+&+ \beta_4 \cdot TopThreeSalaries_{it}
++ \beta_5 \cdot DeadCap_{it}
++ \beta_6 \cdot WinPct_{it}
++ \lambda_t + \varepsilon_{it}
+\end{aligned}
+$$
+
+```{r}
+# The necessary variables like TeamPayroll and ActivePct are already created
+# Perform the fixed-effects regression with ActivePct
+library(fixest)
+
+fixed_reg_activepct <- feols(
+TotalHomeAttendance ~ CapSpace + LuxuryTaxStatus + ActivePct +
+TopThreeSalaries + DeadCap + WinPct | Team + Year,
+data = nba_panel
+)
+
+# Display the regression results
+summary(fixed_reg_activepct)
+```
+
+### **Active Payroll Share (ActivePct): Fixed Effects Analysis**
+
+The regression results suggest that the variables included in the model
+have varying degrees of significance in predicting NBA home attendance.
+**WinPct**, representing the team's win percentage, is highly
+significant with a coefficient of **148484.406**, indicating a strong
+positive relationship between a team's win percentage and home
+attendance. A higher win percentage leads to significantly higher
+attendance, which is consistent with the expectation that winning teams
+attract more fans.
+
+However, the variable of primary interest, **ActivePct** (the share of
+total payroll devoted to active players), is **not statistically
+significant** (with a p-value of **0.0529**), meaning that the
+composition of payroll devoted to active players does not have a
+significant impact on home attendance when controlling for other factors
+like cap space and team performance. Similarly, **LuxuryTaxStatus** and
+**TopThreeSalaries** also show limited significance in influencing
+attendance, further indicating that factors beyond payroll allocation,
+such as team performance and market conditions, might be more important
+in driving attendance. The model's **Adjusted R-squared** of **0.821**
+suggests that the variables included in the model explain a substantial
+portion of the variation in home attendance.
+
+## **Regression: Active Payroll & Top-Three Salary Percentages**
+
+This specification examines the relationship between NBA home attendance
+and the payroll structure, focusing on both **Active Payroll
+Percentage** and **Top-Three Salary Percentage**. The model includes key
+variables such as **Cap Space**, **Luxury Tax Status**, **Dead Cap**,
+and **Win Percentage**, while evaluating whether the distribution of
+payroll between active players and the top three salaries influences fan
+attendance.
+
+The estimating equation for this specification is given by:
+
+$$
+\begin{aligned}
+TotalHomeAttendance_{it} 
+= \;& \alpha_i 
++  \beta_1 \cdot CapSpace_{it}
++ \beta_2 \cdot LuxuryTaxStatus_{it}
++ \beta_3 \cdot ActivePct_{it} \\
+&+ \beta_4 \cdot TopThreePct_{it}
++ \beta_5 \cdot DeadCap_{it}
++ \beta_6 \cdot WinPct_{it}
++ \lambda_t + \varepsilon_{it}
+\end{aligned}
+$$
+
+```{r}
+# Loading necessary library for fixed effects regression
+library(fixest)
+
+# Running the fixed effects regression
+fixed_reg <- feols(
+TotalHomeAttendance ~ CapSpace + LuxuryTaxStatus + ActivePct + TopThreePct + DeadCap + WinPct | Team + Year,
+data = nba_panel
+)
+
+# Displaying the summary of the regression results
+summary(fixed_reg)
+```
+
+### **Impact of Active Payroll and Top-Three Salaries on Attendance**
+
+The regression results highlight that **WinPct**, the team's win
+percentage, is the most significant predictor of home attendance, with a
+strong positive relationship. A higher win percentage significantly
+boosts attendance, as expected. However, **ActivePct**, which represents
+the share of payroll allocated to active players, is not statistically
+significant, suggesting that payroll composition does not influence
+attendance when controlling for team performance and cap space.
+Similarly, **LuxuryTaxStatus** and **TopThreeSalaries** show limited
+significance, indicating that factors like team performance may have a
+stronger influence on attendance. The model explains a substantial
+portion of the variation in attendance, with an **Adjusted R-squared**
+of 0.822, suggesting a good fit.
+
+Despite the limited impact of payroll-related variables, the
+**TopThreeSalaries** coefficient is positive and significant, indicating
+that allocating more payroll to top players tends to attract more fans.
+Overall, while performance remains a dominant factor, salary
+distribution does play a role in shaping attendance, though its effect
+is less pronounced than team success.
+
+## **Comprehensive Summary of Fixed Effects Models**
+
+Even after running additional fixed effects models that included various
+payroll-related variables, such as **ActivePct** (the share of payroll
+allocated to active players) and **TopThreeSalaries**, the results
+remain consistent with the central finding that **team performance**,
+measured by **WinPct**, is the most significant determinant of NBA home
+attendance. Despite testing different specifications, **ActivePct** did
+not show a statistically significant effect on attendance, suggesting
+that the composition of payroll does not drive fan engagement
+significantly when controlling for factors like team performance and cap
+space.
+
+The **TopThreeSalaries** variable, which measures the payroll share
+devoted to the top three players, showed a positive relationship with
+attendance, though its impact was less pronounced compared to the
+dominant role of **WinPct**. Variables related to luxury tax
+positioning, such as **LuxuryTaxStatus**, also had minimal influence on
+attendance, reinforcing the idea that factors beyond payroll
+distribution, such as team success on the court, are more important in
+attracting fans. In conclusion, these findings emphasize that while
+payroll allocation does play a role, **on-court success**, not financial
+strategy, remains the key driver of fan attendance in the NBA.
+
+\newpage
+
+## **References**
+
+1.  Berri, D. J., Schmidt, M. B., & Brook, S. L. (2004). Stars at the
+    gate: The impact of star power on NBA gate revenues. *Journal of
+    Sports Economics, 5*(1), 33–50.
+    <https://doi.org/10.1177/1527002503254051>
+
+2.  Cheng, Z. (2025). The impact of NBA player salary structure on
+    league competitiveness: An analysis based on salary caps and team
+    competitiveness. In P. S. Borah, N. Zakuan, N. Hussin, & A. B. M.
+    Yassin (Eds.), *Proceedings of the 2025 5th International Conference
+    on Enterprise Management and Economic Development (ICEMED 2025)*
+    (Vol. 346, pp. 1096–1103). Atlantis Press International BV.
+    <https://doi.org/10.2991/978-94-6463-811-0_119>
+
+3.  Del Corral, J., García-Unanue, J., & Herencia-Quintanar, F. (2016).
+    Are NBA policies that promote long-term competitive balance
+    effective? What is the price? *The Open Sports Sciences Journal,
+    9*(1), 81–93. <https://doi.org/10.2174/1875399X01609010081>
+
+4.  Humphreys, B. R., & Johnson, C. (2020). The effect of superstars on
+    game attendance: Evidence from the NBA. *Journal of Sports
+    Economics, 21*(2), 152–175.
+    <https://doi.org/10.1177/1527002519885441>
+
+5.  Coates, D., & Humphreys, B. R. (2007). Ticket prices, concessions
+    and attendance at professional sporting events. *International
+    Journal of Sport Finance, 2*(3), 161–170.
+    <https://doi.org/10.1177/155862350700200305>
+
+6.  Pradhan, S., & Leshchinskii, D. (2025). Violating the salary cap:
+    Exploring performance gains in the National Basketball Association.
+    *Frontiers in Sports and Active Living, 7*, 1625458.
+    <https://doi.org/10.3389/fspor.2025.1625458>
+
+7.  Schreyer, D., & Ansari, P. (2022). Stadium attendance demand
+    research: A scoping review. *Journal of Sports Economics, 23*(6),
+    749–788. <https://doi.org/10.1177/15270025211000404>
+
+8.  Wang, H., Sarker, A., & Hosoi, A. (2025). The effect of basketball
+    analytics investment on National Basketball Association (NBA) team
+    performance. *Journal of Sports Economics, 26*(6), 668–688.
+    <https://doi.org/10.1177/15270025251328264>
+
+9.  Wu, S., Wang, B., & Wang, J. (2023). The correlation between salary
+    cap and team performance. *Advances in Economics, Management and
+    Political Sciences, 20*(1), 167–175.
+    <https://doi.org/10.54254/2754-1169/20/20230190>
+
+10. Yang, C.-H., & Lin, H.-Y. (2012). Is there salary discrimination by
+    nationality in the NBA?: Foreign talent or foreign market. *Journal
+    of Sports Economics, 13*(1), 53–75.
+    <https://doi.org/10.1177/1527002510391617>
